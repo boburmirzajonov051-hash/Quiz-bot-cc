@@ -85,28 +85,25 @@ def load_questions() -> list[dict[str, str]]:
     return questions
 
 
-def question_keyboard(index: int) -> InlineKeyboardMarkup:
-    buttons = [
-        [
-            InlineKeyboardButton(
-                f"{letter}. {letter}",
-                callback_data=f"quiz:answer:{index}:{letter}",
-            )
-        ]
-        for letter in LETTERS
-    ]
+def question_keyboard(question: dict[str, str], index: int) -> InlineKeyboardMarkup:
+    buttons = []
+    for letter in LETTERS:
+        label = f"{letter}. {question[letter]}"
+        if len(label) > 64:
+            label = label[:61] + "…"
+        buttons.append(
+            [
+                InlineKeyboardButton(
+                    label,
+                    callback_data=f"quiz:answer:{index}:{letter}",
+                )
+            ]
+        )
     return InlineKeyboardMarkup(buttons)
 
 
 def question_text(question: dict[str, str], index: int, total: int) -> str:
-    return (
-        f"Вопрос {index + 1} из {total}\n\n"
-        f"{question['question']}\n\n"
-        f"A. {question['A']}\n"
-        f"B. {question['B']}\n"
-        f"C. {question['C']}\n"
-        f"D. {question['D']}"
-    )
+    return f"Вопрос {index + 1} из {total}\n\n{question['question']}"
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -147,14 +144,13 @@ async def begin_quiz(
     first = questions[0]
     await query.edit_message_text(
         question_text(first, 0, len(questions)),
-        reply_markup=question_keyboard(0),
+        reply_markup=question_keyboard(first, 0),
     )
 
 
 async def handle_answer(
     query: Any, context: ContextTypes.DEFAULT_TYPE, data: str
 ) -> None:
-    await query.answer()
     session = context.user_data.get("quiz")
     if not session or session.get("finished"):
         await query.answer("Начните новый тест командой /start.", show_alert=True)
@@ -164,12 +160,14 @@ async def handle_answer(
         _, _, raw_index, choice = data.split(":")
         index = int(raw_index)
     except (ValueError, TypeError):
+        await query.answer("Не удалось распознать ответ.", show_alert=True)
         return
 
     if index != session["index"] or choice not in LETTERS:
         await query.answer("Этот вопрос уже закрыт.", show_alert=True)
         return
 
+    await query.answer()
     questions = session["questions"]
     question = questions[index]
     correct = question["correct"]
@@ -178,18 +176,15 @@ async def handle_answer(
         session["score"] += 1
 
     result = "✅ Верно!" if is_correct else "❌ Неверно."
-    feedback = (
-        f"{result}\n"
-        f"Правильный ответ: {correct}. {question[correct]}"
-    )
+    feedback = f"{result} Правильный ответ: {correct}. {question[correct]}"
     if question["explanation"]:
-        feedback += f"\n\n{question['explanation']}"
+        feedback += f"\\n\\n{question['explanation']}"
 
     next_index = index + 1
     if next_index >= len(questions):
         session["finished"] = True
         feedback += (
-            f"\n\nТест завершён. Ваш результат: "
+            f"\\n\\nТест завершён. Ваш результат: "
             f"{session['score']} из {len(questions)}."
         )
         await query.edit_message_text(
@@ -206,9 +201,8 @@ async def handle_answer(
     await context.bot.send_message(
         chat_id=query.message.chat_id,
         text=question_text(next_question, next_index, len(questions)),
-        reply_markup=question_keyboard(next_index),
+        reply_markup=question_keyboard(next_question, next_index),
     )
-
 
 async def callback_router(
     update: Update, context: ContextTypes.DEFAULT_TYPE
